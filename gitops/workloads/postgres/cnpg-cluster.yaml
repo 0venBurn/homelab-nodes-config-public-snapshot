@@ -1,0 +1,76 @@
+# CloudNativePG Cluster running inside the 3-node HA k3s cluster.
+#   - 2 instances (1 primary + 1 hot streaming standby) pinned to the two Ryzen
+#     nodes (node2/node3) with required pod anti-affinity so primary & standby
+#     never share a physical host.
+#   - Continuous WAL archiving to S3-compatible off-site storage (Barman Cloud)
+#     enables Point-in-Time Recovery (PITR) independent of replication.
+#   - Automatic failover updates the `postgres-main-rw` Service transparently.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres-main
+  namespace: database
+spec:
+  instances: 2
+
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.6@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+  bootstrap:
+    initdb:
+      database: app
+      owner: app
+
+  postgresql:
+    parameters:
+      max_connections: "100"
+      shared_buffers: "2GB"
+      effective_cache_size: "6GB"
+      wal_compression: "zstd"
+
+  storage:
+    size: 80Gi
+    storageClass: local-path
+
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "2Gi"
+    limits:
+      cpu: "4"
+      memory: "8Gi"
+
+  # Schedule primary + standby across the two 16C/27GB Ryzen nodes (never on the same box)
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: hardware-tier
+                operator: In
+                values:
+                  - ryzen
+
+  # Continuous WAL archiving + base backups to off-site S3 / Cloudflare R2 for PITR
+  backup:
+    retentionPolicy: "14d"
+    barmanObjectStore:
+      destinationPath: "s3://homelab-cnpg-backups/postgres-main"
+      endpointURL: "https://example-account.r2.cloudflarestorage.com"
+      s3Credentials:
+        accessKeyId:
+          name: cnpg-barman-s3-creds
+          key: ACCESS_KEY_ID
+        secretAccessKey:
+          name: cnpg-barman-s3-creds
+          key: ACCESS_SECRET_KEY
+      wal:
+        compression: gzip
+        maxParallel: 2
+      data:
+        compression: gzip
+
+  monitoring:
+    enablePodMonitor: true

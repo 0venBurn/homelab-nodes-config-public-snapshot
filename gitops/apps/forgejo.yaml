@@ -1,0 +1,35 @@
+# ArgoCD Application for self-hosted Forgejo Git forge.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: forgejo
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: oci://code.forgejo.org/forgejo-helm/forgejo
+    chart: forgejo
+    targetRevision: 11.0.2
+    helm:
+      valuesObject:
+        gitea:
+          config:
+            server:
+              DOMAIN: git.homelab.tailnet.ts.net
+              ROOT_URL: https://git.homelab.tailnet.ts.net
+            service:
+              DISABLE_REGISTRATION: true
+        persistence:
+          enabled: true
+          size: 20Gi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: forgejo
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

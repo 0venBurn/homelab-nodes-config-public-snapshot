@@ -1,0 +1,87 @@
+name: deploy-hosts
+
+# Push-based rolling CD for the 3-node HA NixOS + k3s fleet:
+#   1. Gate: build all 3 host closures (enforcing lockout-guard) before touching hardware.
+#   2. Join the tailnet ephemerally via Tailscale OAuth.
+#   3. Roll one node at a time (node2 -> node3 -> node1), waiting for k3s Ready
+#      and CloudNativePG health between switches so etcd quorum is never broken.
+#
+# NOTE: Set to workflow_dispatch only in this public snapshot so CI never
+# auto-triggers on push. In production, enable:
+#   push:
+#     branches: [main]
+#     paths: ["flake.nix", "flake.lock", "hosts/**", "modules/**", "secrets/**"]
+#
+# Required repository secrets in production:
+#   HOMELAB_CONTROL_SECRET_KEY — Nix store signing private key (pubkey in modules/common.nix)
+#   DEPLOY_SSH_KEY             — SSH private key authorized for `host` user
+#   TS_CLIENT_ID               — Tailscale OAuth client ID
+#   TS_CLIENT_SECRET           — Tailscale OAuth client secret
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: nixos-fleet-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Build all 3 host closures (gate)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Build node1, node2, node3
+        run: |
+          for h in node1 node2 node3; do
+            nix build --no-link --print-out-paths ".#nixosConfigurations.${h}.config.system.build.toplevel"
+          done
+
+  deploy:
+    name: Rolling switch over Tailscale (node2 -> node3 -> node1)
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            secret-key-files = /tmp/homelab-control-secret-key
+
+      - uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_CLIENT_SECRET }}
+          tags: tag:ci
+
+      - name: Configure Nix signing key & nixos-rebuild
+        run: |
+          printf '%s' "${{ secrets.HOMELAB_CONTROL_SECRET_KEY }}" > /tmp/homelab-control-secret-key
+          chmod 600 /tmp/homelab-control-secret-key
+          nix profile install nixpkgs#nixos-rebuild
+
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s' "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan node1 node2 node3 >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Rolling deploy node2 -> node3 -> node1 with quorum & CNPG gates
+        run: |
+          for node in node2 node3 node1; do
+            echo "::group::Switching ${node}"
+            nixos-rebuild switch --flake ".#${node}" --target-host "host@${node}" --use-remote-sudo
+            ssh "host@${node}" 'sudo k3s kubectl wait --for=condition=Ready node/node1 node/node2 node/node3 --timeout=120s'
+            ssh "host@${node}" 'sudo k3s kubectl -n database wait --for=condition=Ready cluster/postgres-main --timeout=120s'
+            echo "::endgroup::"
+          done

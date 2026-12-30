@@ -1,0 +1,13 @@
+# Nightly base backup complementing continuous WAL archiving (enables PITR
+# to any timestamp within the 14-day retention window).
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: postgres-main-nightly
+  namespace: database
+spec:
+  schedule: "0 0 4 * * *"
+  backupOwnerReference: self
+  cluster:
+    name: postgres-main
+  method: barmanObjectStore

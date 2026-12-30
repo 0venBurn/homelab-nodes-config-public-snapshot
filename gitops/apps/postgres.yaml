@@ -1,0 +1,28 @@
+# ArgoCD Application for the shared CloudNativePG PostgreSQL cluster:
+#   - 2 instances (primary + hot streaming standby across Ryzen nodes)
+#   - ScheduledBackup (nightly base backup + continuous WAL archiving for PITR)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: postgres
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/example-org/homelab-apps.git
+    targetRevision: main
+    path: gitops/workloads/postgres
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: database
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true

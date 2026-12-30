@@ -1,0 +1,10 @@
+# sops-nix encryption rules (sanitized public placeholder key).
+# Real clusters generate an age keypair on the control workstation:
+#   nix shell nixpkgs#age -c age-keygen -o ~/.config/sops/age/keys.txt
+# and encrypt secrets in place with:
+#   nix shell nixpkgs#sops -c sops -e -i secrets/<file>.yaml
+creation_rules:
+  - path_regex: secrets/.*\.yaml$
+    age: age1example00000000000000000000000000000000000000000000000000000
+  - path_regex: gitops/.*\.sops\.yaml$
+    age: age1example00000000000000000000000000000000000000000000000000000

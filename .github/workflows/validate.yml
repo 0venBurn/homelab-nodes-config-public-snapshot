@@ -1,0 +1,57 @@
+name: validate
+
+# Pull-request quality gate:
+#   1. Evaluates and builds all 3 NixOS host closures (enforcing lockout-guard).
+#   2. Validates all Kubernetes / ArgoCD / CNPG manifests with kustomize + kubeconform.
+#
+# NOTE: Set to workflow_dispatch only in this public snapshot so CI never
+# auto-triggers on push. In production, enable:
+#   pull_request:
+#     branches: [main]
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nix-check:
+    name: NixOS flake check & build all hosts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Check flake formatting
+        run: nix fmt -- --check .
+      - name: Build every host toplevel closure (runs lockout-guard assertions)
+        run: |
+          for h in node1 node2 node3; do
+            echo "::group::Building ${h}"
+            nix build --no-link --print-out-paths ".#nixosConfigurations.${h}.config.system.build.toplevel"
+            echo "::endgroup::"
+          done
+
+  k8s-validate:
+    name: Validate GitOps & Kubernetes manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kustomize & kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar -xz -C /usr/local/bin kubeconform
+          curl -sSL https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh | bash
+          sudo mv kustomize /usr/local/bin/
+      - name: Build & schema-validate kustomize overlays
+        run: |
+          for dir in gitops/workloads/postgres gitops/workloads/website; do
+            echo "::group::Validating ${dir}"
+            kustomize build "${dir}" | kubeconform -strict -summary -ignore-missing-schemas
+            echo "::endgroup::"
+          done
+      - name: Schema-validate ArgoCD Applications & PrometheusRules
+        run: |
+          kubeconform -strict -summary -ignore-missing-schemas             gitops/bootstrap/root-app.yaml             gitops/apps/*.yaml             gitops/workloads/observability/prometheus-rules.yaml

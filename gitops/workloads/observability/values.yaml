@@ -1,0 +1,28 @@
+# Helm values for kube-prometheus-stack (sized for a 2-node Ryzen k3s cluster).
+prometheus:
+  prometheusSpec:
+    retention: 15d
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 20Gi
+
+grafana:
+  enabled: true
+  adminPassword: "REPLACE_VIA_SOPS_SECRET"
+  persistence:
+    enabled: true
+    size: 5Gi
+
+alertmanager:
+  enabled: true

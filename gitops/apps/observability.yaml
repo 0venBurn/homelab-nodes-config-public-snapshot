@@ -1,0 +1,36 @@
+# ArgoCD Application deploying kube-prometheus-stack (Prometheus + Grafana + Alertmanager)
+# alongside custom homelab alert rules (CloudNativePG health, WAL archiving, node health).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: observability
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 69.8.2
+      helm:
+        valueFiles:
+          - $values/gitops/workloads/observability/values.yaml
+    - repoURL: https://github.com/example-org/homelab-apps.git
+      targetRevision: main
+      ref: values
+    - repoURL: https://github.com/example-org/homelab-apps.git
+      targetRevision: main
+      path: gitops/workloads/observability
+      directory:
+        include: "prometheus-rules.yaml"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
