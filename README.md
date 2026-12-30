@@ -1,0 +1,1 @@
+# homlab-nodes-config-public-snapshot
